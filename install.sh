@@ -1,100 +1,78 @@
 #!/bin/bash
+# Install CLI tools and link dotfiles. Safe to re-run.
+set -euo pipefail
 
-set -e  # エラーが発生したらスクリプトを停止
-SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
+DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STOW_PACKAGES=(
+    bash shell git tmux vim emacs nvim claude
+    hypr waybar wlogout kanshi rofi swaync
+    ghostty foot wezterm alacritty kitty
+)
+COMMON_PACKAGES=(
+    git curl stow jq tmux xsel neovim ripgrep
+    unzip tree fzf btop fastfetch
+)
 
-# パッケージインストール
+# A folded link would put credentials and history inside this repository.
+check_agent_dirs() {
+    local dir
+    for dir in "$HOME/.claude" "$HOME/.codex"; do
+        if [ -L "$dir" ]; then
+            echo "Error: $dir is a symlink. Replace it with a real directory first (see README.md)." >&2
+            exit 1
+        fi
+    done
+}
+
 install_packages() {
-    if [ -f /etc/os-release ]; then
-        . /etc/os-release
-        OS=$ID
-    else
-        echo "Unsupported OS"
-        exit 1
-    fi
-
-    case "$OS" in
-        ubuntu|debian|linuxmint)
-            echo "Installing packages for Debian/Ubuntu..."
-            sudo apt update
-            sudo apt install -y vim-gtk3 git gh curl wget build-essential unzip \
-                nodejs npm tmux tree ripgrep fzf fd-find xsel python3-dev \
-                cmatrix neovim tree-sitter-cli stow
+    . /etc/os-release
+    case "$ID" in
+        ubuntu | debian | linuxmint)
+            sudo apt-get update
+            sudo apt-get install -y "${COMMON_PACKAGES[@]}" gh fd-find vim-gtk3
             ;;
-        fedora|rhel|centos|rocky|almalinux)
-            echo "Installing packages for Red Hat based distro..."
-            sudo dnf update -y
-            sudo dnf install -y vim-enhanced git gh curl wget unzip nodejs npm \
-                tmux tree ripgrep fzf fd-find xsel cmatrix python3-devel \
-                neovim tree-sitter-cli stow
+        fedora)
+            sudo dnf install -y "${COMMON_PACKAGES[@]}" gh fd-find vim-enhanced
             ;;
         arch)
-            echo "Installing packages for Arch Linux..."
-            sudo pacman -Syu --noconfirm
-            #sudo pacman -S --noconfirm vim git github-cli curl wget base-devel unzip nodejs npm tmux tree ripgrep fzf fd xsel htop cmatrix python neovim tree-sitter-cli stow hyprland waybar rofi swaync kanshi ghostty fcitx5-im fcitx5-mozc thunar
-				sudo pacman -S --noconfirm vim git github-cli curl wget base-devel unzip nodejs npm tmux tree ripgrep fzf fd xsel cmatrix python neovim tree-sitter-cli stow
+            sudo pacman -Syu --needed --noconfirm "${COMMON_PACKAGES[@]}" github-cli fd vim
             ;;
-	*)
-	    echo "Unsupported OS: $OS"
+        *)
+            echo "Error: unsupported OS: $ID" >&2
             exit 1
             ;;
     esac
-
-#    # fnm (Fast Node Manager) installation
-#    if ! command -v fnm &> /dev/null; then
-#        echo "Installing fnm..."
-#        curl -fsSL https://fnm.vercel.app/install | bash
-#    fi
 }
 
-# 設定ファイル同期
-sync_configs() {
-    echo "Syncing configuration files using Stow..."
+install_uv() {
+    if ! command -v uv >/dev/null && [ ! -x "$HOME/.local/bin/uv" ]; then
+        # PATH is already managed by env.sh.
+        curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
+    fi
+}
 
-    # ディレクトリ移動
-    cd "$SCRIPT_DIR"
-
-    # Stow対象のパッケージリスト
-		PACKAGES=(bash shell git tmux vim emacs nvim wlogout waybar hypr ghostty kanshi rofi swaync foot wezterm alacritty kitty claude codex)
-
-    for package in "${PACKAGES[@]}"; do
-        echo "Stowing $package..."
-        # -v: verbose, -R: restow (再実行時にリンクを修復), -t: target directory
-        stow -v -R -t "$HOME" "$package"
+link_configs() {
+    local file
+    for file in .bashrc .gitconfig .vimrc .tmux.conf; do
+        if [ -f "$HOME/$file" ] && [ ! -L "$HOME/$file" ]; then
+            mv -v --backup=numbered "$HOME/$file" "$HOME/$file.bak"
+        fi
     done
 
-    echo "Configuration files synced!"
+    # Real directories make stow link individual files inside them.
+    mkdir -p "$HOME/.config" "$HOME/.claude" "$HOME/.codex"
+    stow -v -R -d "$DOTFILES" -t "$HOME" "${STOW_PACKAGES[@]}"
 }
 
-# フォントインストール
-install_fonts() {
-    echo "Installing Hack Nerd Font..."
-    FONT_DIR="$HOME/.local/share/fonts"
-    FONT_URL="https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Hack.zip"
-    TEMP_DIR="/tmp/hack-nerd-font"
-
-    mkdir -p "$FONT_DIR" "$TEMP_DIR"
-    wget -q "$FONT_URL" -O "$TEMP_DIR/Hack.zip"
-    unzip -q "$TEMP_DIR/Hack.zip" -d "$TEMP_DIR"
-    find "$TEMP_DIR" -name '*.ttf' -exec cp {} "$FONT_DIR/" \;
-    fc-cache -fv
-    rm -rf "$TEMP_DIR"
-    echo "Font installation completed!"
+# The agents rewrite these files, so copy them once instead of linking.
+copy_if_missing() {
+    [ -e "$2" ] || cp -v "$1" "$2"
 }
 
-# ネットワーク設定
-setup_network() {
-    # kut wifi優先度設定（エラーは無視）
-    sudo nmcli connection modify "kut" connection.autoconnect-priority -1 2>/dev/null || true
-}
-
-# メイン実行
-main() {
-    install_packages
-    sync_configs
-    #install_fonts
-    #setup_network
-    echo "Setup completed! Please restart your terminal session."
-}
-
-main "$@"
+check_agent_dirs
+install_packages
+install_uv
+link_configs
+copy_if_missing "$DOTFILES/agents/claude.json" "$HOME/.claude/settings.json"
+copy_if_missing "$DOTFILES/agents/codex.toml" "$HOME/.codex/config.toml"
+echo "Setup completed! Please restart your terminal session."
