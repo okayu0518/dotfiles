@@ -1,12 +1,12 @@
 {
-  "model": "opus",
+  "model": "opus[1m]",
   "statusLine": {
     "type": "command",
     "command": "bash /home/okayu/.claude/statusline-command.sh"
   },
-  "theme": "dark",
-  "agentPushNotifEnabled": true,
   "enabledPlugins": {
     "rust-analyzer-lsp@claude-plugins-official": true
-  }
+  },
+  "theme": "dark",
+  "agentPushNotifEnabled": true
 }

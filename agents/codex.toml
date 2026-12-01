@@ -1,0 +1,6 @@
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+
+[tui]
+status_line = ["model-with-reasoning", "current-dir", "thread-name", "five-hour-limit", "weekly-limit", "git-branch", "pull-request-number", "branch-changes", "context-used"]
+status_line_use_colors = true
